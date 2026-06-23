@@ -98,9 +98,10 @@ impl Drop for Tui {
 mod tests {
     use std::io::Write as _;
 
-    use super::clear_for_viewport_change;
     use super::should_emit_notification;
+    use super::{Tui, clear_for_viewport_change};
     use crate::custom_terminal::Terminal as CustomTerminal;
+    use crate::insert_history::InsertHistoryMode;
     use crate::test_backend::VT100Backend;
     use codex_config::types::NotificationCondition;
     use ratatui::layout::Position;
@@ -168,6 +169,18 @@ mod tests {
         assert!(
             !rows.iter().skip(1).any(|row| row.contains("stale")),
             "expected stale cells inside the new viewport to be cleared, rows: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn zellij_history_uses_raw_insert_mode() {
+        assert_eq!(
+            Tui::history_insert_mode(/*is_zellij*/ true),
+            InsertHistoryMode::ZellijRaw
+        );
+        assert_eq!(
+            Tui::history_insert_mode(/*is_zellij*/ false),
+            InsertHistoryMode::Standard
         );
     }
 }
@@ -542,7 +555,7 @@ pub struct Tui {
     enhanced_keys_supported: bool,
     notification_backend: Option<DesktopNotificationBackend>,
     notification_condition: NotificationCondition,
-    // Raw terminal-wrapped history needs a non-scroll-region insertion path in Zellij.
+    // Zellij needs a non-scroll-region insertion path for inline history.
     is_zellij: bool,
     // When false, enter_alt_screen() becomes a no-op.
     alt_screen_enabled: bool,
@@ -861,11 +874,7 @@ impl Tui {
         }
 
         for batch in pending_history_lines.iter() {
-            let mode = if is_zellij && batch.wrap_policy == HistoryLineWrapPolicy::Terminal {
-                InsertHistoryMode::ZellijRaw
-            } else {
-                InsertHistoryMode::Standard
-            };
+            let mode = Self::history_insert_mode(is_zellij);
             crate::insert_history::insert_history_hyperlink_lines_with_mode_and_wrap_policy(
                 terminal,
                 batch.lines.clone(),
@@ -875,6 +884,14 @@ impl Tui {
         }
         pending_history_lines.clear();
         Ok(())
+    }
+
+    fn history_insert_mode(is_zellij: bool) -> InsertHistoryMode {
+        if is_zellij {
+            InsertHistoryMode::ZellijRaw
+        } else {
+            InsertHistoryMode::Standard
+        }
     }
 
     pub fn draw(

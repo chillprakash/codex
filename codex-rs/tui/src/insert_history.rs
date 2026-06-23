@@ -47,9 +47,11 @@ pub enum HistoryLineWrapPolicy {
 
 /// Selects the terminal escape strategy used when writing history above the viewport.
 ///
-/// Raw lines intentionally remain unbroken so terminal selection copies their source faithfully.
-/// Zellij does not constrain soft-wrapped continuation rows to Codex's scroll region, so its raw
-/// path appends history through the terminal and reserves blank rows for the next viewport draw.
+/// Zellij does not constrain continuation rows to Codex's scroll region, so its path appends
+/// history through the terminal and reserves blank rows for the next viewport draw.
+///
+/// The wrapping policy is still applied before writing: raw-output lines can remain unbroken so
+/// terminal selection copies their source faithfully, while rich output can remain pre-wrapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InsertHistoryMode {
     Standard,
@@ -947,6 +949,45 @@ mod tests {
         assert!(
             !viewport_rows.contains("tail-must-remain"),
             "raw tail must not be written through the viewport, rows: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn vt100_zellij_raw_pre_wrap_keeps_wrapped_rows_above_viewport() {
+        let width: u16 = 20;
+        let height: u16 = 8;
+        let backend = VT100Backend::new(width, height);
+        let mut term = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
+        let viewport = Rect::new(
+            /*x*/ 0,
+            /*y*/ height - 2,
+            /*width*/ width,
+            /*height*/ 2,
+        );
+        term.set_viewport_area(viewport);
+
+        let line = Line::from("alpha beta gamma delta epsilon tail-must-remain");
+        insert_history_lines_with_mode_and_wrap_policy(
+            &mut term,
+            vec![line],
+            InsertHistoryMode::ZellijRaw,
+            HistoryLineWrapPolicy::PreWrap,
+        )
+        .expect("insert Zellij pre-wrapped history");
+
+        let rows: Vec<String> = term.backend().vt100().screen().rows(0, width).collect();
+        let history_rows = rows[..usize::from(term.viewport_area.y)]
+            .iter()
+            .map(|row| row.trim_end())
+            .collect::<String>();
+        let viewport_rows = rows[usize::from(term.viewport_area.y)..].join("\n");
+        assert!(
+            history_rows.contains("tail-must-remain"),
+            "expected pre-wrapped rich history above the viewport, rows: {rows:?}"
+        );
+        assert!(
+            !viewport_rows.contains("tail-must-remain"),
+            "pre-wrapped rich history must not be written through the viewport, rows: {rows:?}"
         );
     }
 
